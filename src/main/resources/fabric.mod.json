@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "byakushiki",
+  "version": "${version}",
+  "name": "Byakushiki",
+  "description": "Server-side fake player companion powered by Tungsten pathfinding.",
+  "license": "GPL-3.0-only",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.byakushiki.ByakushikiMod"
+    ],
+    "client": [
+      "dev.byakushiki.client.ByakushikiClientMod"
+    ]
+  },
+  "mixins": [
+    "byakushiki.mixins.json",
+    "tungsten.mixins.json"
+  ],
+  "breaks": {
+    "tungstenbot": "*"
+  },
+  "depends": {
+    "fabricloader": ">=0.16.7",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

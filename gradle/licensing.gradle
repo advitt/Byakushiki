@@ -1,0 +1,41 @@
+// Release metadata and checks for the public Byakushiki distribution.
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+
+def notices = [
+    'LICENSE', 'LICENSING.md', 'LICENSES/MIT-AltoClef.txt',
+    'LICENSES/LGPL-3.0.txt', 'LICENSES/CC0-1.0.txt', 'LICENSES/Apache-2.0.txt'
+]
+tasks.named('processResources') {
+    from(rootDir) { include notices }
+}
+
+def outputJar = tasks.named('remapJar').flatMap { it.archiveFile }
+def releaseVersion = project.version.toString()
+def verifyDistribution = tasks.register('verifyDistribution') {
+    group = 'verification'
+    description = 'Check the license and notices shipped in the remapped Fabric mod.'
+    inputs.file(outputJar)
+    inputs.files(notices)
+    def sourceRoot = rootDir
+    doLast {
+        new ZipFile(outputJar.get().asFile).withCloseable { zip ->
+            def descriptor = zip.getEntry('fabric.mod.json')
+            if (!descriptor) throw new GradleException('Missing fabric.mod.json')
+            def mod = zip.getInputStream(descriptor).withCloseable { new JsonSlurper().parse(it) }
+            if (mod.id != 'byakushiki' || mod.version != releaseVersion || mod.license != 'GPL-3.0-only') {
+                throw new GradleException('Unexpected Byakushiki release metadata')
+            }
+            notices.each { name ->
+                def entry = zip.getEntry(name)
+                def original = new File(sourceRoot, name)
+                if (!entry || !original.length() || !zip.getInputStream(entry).withCloseable {
+                    Arrays.equals(it.bytes, original.bytes)
+                }) {
+                    throw new GradleException("Missing or changed distribution notice: $name")
+                }
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn(verifyDistribution) }
