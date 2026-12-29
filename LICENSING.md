@@ -24,6 +24,7 @@ retain their own notices and any additional permissions described below.
   revision `8c09b84744fb226dd8e61fdacc6b740f54c81d7b`. Corrected the Fabric
   license field, added distribution notices and build checks. Renamed the
   mod ID, Java packages, entry points, debug channel and artifact to Byakushiki.
+- 2026-12-30. Updated sneak greeting detection, timing and tests for 0.2.6.
 
 The source tree, including the Gradle scripts and wrapper, is the preferred
 form for making changes. When offering binaries for download, offer the

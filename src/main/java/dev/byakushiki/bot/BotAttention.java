@@ -1,6 +1,11 @@
 package dev.byakushiki.bot;
 
+import java.util.HashMap;
+import java.util.Map;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.projectile.ProjectileUtil;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.entry.RegistryEntry;
@@ -16,8 +21,10 @@ public final class BotAttention {
     private Vec3d point, aside, idleGoal;
     private int idleUntil;
     private int priority, until, start, pauseUntil, nextStep, nextScan, nextYield, yieldUntil;
-    private int greetAt, greetAgain;
-    private boolean wasSneaking, crouching, resting;
+    private final Map<Integer, SneakGreeting> greetings = new HashMap<>();
+    private SneakGreeting.Reply greetingReply;
+    private int greetAgain;
+    private boolean crouching, resting;
     private volatile boolean engaged;
     private volatile float gazeX, gazeY;
     private volatile int focusSerial;
@@ -55,7 +62,9 @@ public final class BotAttention {
     private void reset() {
         subject = null;
         point = aside = idleGoal = null;
-        until = greetAt = 0;
+        until = 0;
+        greetingReply = null;
+        greetings.clear();
         engaged = crouching = resting = false;
         gazeX = gazeY = 0;
     }
@@ -119,6 +128,52 @@ public final class BotAttention {
         }
     }
 
+    private boolean aimedAtBot(PlayerEntity player) {
+        if (bot.isInvisibleTo(player)) return false;
+        Vec3d eye = player.getEyePos();
+        Vec3d ray = player.getRotationVec(1).multiply(6.5);
+        Vec3d end = eye.add(ray);
+        var target = bot.getBoundingBox().raycast(eye, end);
+        if (target.isEmpty()) return false;
+        var world = bot.getServerWorld();
+        var hit = ProjectileUtil.getEntityCollision(world, player, eye, end,
+                player.getBoundingBox().stretch(ray).expand(1),
+                e -> !e.isSpectator() && e.canHit() && !e.isInvisibleTo(player), 0f);
+        return hit != null && hit.getEntity() == bot
+                && world.raycast(new RaycastContext(eye, target.get(), RaycastContext.ShapeType.OUTLINE,
+                        RaycastContext.FluidHandling.NONE, player)).getType() == HitResult.Type.MISS;
+    }
+
+    private void tickGreetings() {
+        if (!BotBehavior.get().lookAtPlayer() || bot.age < greetAgain) {
+            greetings.clear();
+            return;
+        }
+        var world = bot.getServerWorld();
+        for (var player : world.getPlayers()) {
+            if (player instanceof BotPlayerEntity) continue;
+            int id = player.getId();
+            boolean down = player.isSneaking();
+            if (!down && !greetings.containsKey(id)) continue;
+            if (!player.isAlive() || player.isSpectator() || player.isInvisibleTo(bot)
+                    || bot.squaredDistanceTo(player) >= 36) {
+                greetings.remove(id);
+                continue;
+            }
+            var sequence = greetings.computeIfAbsent(id, key -> new SneakGreeting());
+            boolean aimed = !sequence.rejected() && aimedAtBot(player);
+            if (sequence.update(bot.age, down, aimed)) {
+                greetingReply = sequence.reply(bot.age);
+                greetAgain = bot.age + 90;
+                notice(player, null, 70, 32);
+                greetings.clear();
+                return;
+            }
+            if (sequence.finished(bot.age)) greetings.remove(id);
+        }
+        if (!greetings.isEmpty()) greetings.keySet().removeIf(id -> world.getEntityById(id) == null);
+    }
+
     private void nearby(CompanionMode mode, PlayerEntity leader) {
         var world = bot.getServerWorld();
         PlayerEntity player = null;
@@ -131,14 +186,7 @@ public final class BotAttention {
                 best = distance;
             }
         }
-        boolean sneak = player != null && player.isSneaking();
         if (player != null) {
-            if (sneak && !wasSneaking && bot.age >= greetAgain && BotBehavior.get().lookAtPlayer()
-                    && player.getRotationVec(1).dotProduct(bot.getEyePos().subtract(player.getEyePos()).normalize()) > 0.65) {
-                greetAt = bot.age + 5;
-                greetAgain = bot.age + 90;
-                notice(player, null, 70, 32);
-            }
             Vec3d approach = new Vec3d(player.getX() - player.prevX, 0, player.getZ() - player.prevZ);
             boolean inPath = best < 2.8 && approach.lengthSquared() > 0.003
                     && approach.normalize().dotProduct(bot.getPos().subtract(player.getPos()).normalize()) > 0.88;
@@ -149,7 +197,6 @@ public final class BotAttention {
                 yieldUntil = bot.age + 10;
             }
         }
-        wasSneaking = sneak;
         if (leader != null || bot.age < nextScan || bot.age < until) return;
         nextScan = bot.age + 90 + bot.getRandom().nextInt(55);
         if (player != null && BotBehavior.get().lookAtPlayer()) {
@@ -177,7 +224,8 @@ public final class BotAttention {
             return;
         }
         if (bot.age % 3 == 0) nearby(mode, leader);
-        crouching = greetAt > 0 && bot.age >= greetAt && bot.age < greetAt + 7;
+        tickGreetings();
+        crouching = greetingReply != null && greetingReply.crouching(bot.age);
         if (aside != null) {
             if (mode == CompanionMode.WAIT || mode == CompanionMode.WANDER || bot.age >= yieldUntil
                     || bot.squaredDistanceTo(aside) < 0.12 || !CompanionSteps.clear(bot, aside)) aside = null;
